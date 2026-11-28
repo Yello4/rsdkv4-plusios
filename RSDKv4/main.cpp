@@ -60,6 +60,7 @@ void parseArguments(int argc, char *argv[])
 #include <time.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <errno.h>
 
 const char *getDocumentsPath()
 {
@@ -74,25 +75,97 @@ const char *getDocumentsPath()
 
 // ---------------------------------------------------------------------------------------------
 // Documents/log.txt: always written on iOS (there is no console), so a user can send it in.
-// Kept open for the whole run so a crash signal can still append a final line.
+// Kept open for the whole run (unbuffered write() calls, so every line is in the file as soon as it is logged and a
+// crash signal can still append a final line). The previous run's log is kept as log-previous.txt.
+// Made robust after a user found no log.txt at all:
+//  - if log.txt is deleted or replaced while the app runs (Files app, re-copying the folder), lines used to go into the
+//    unlinked file and no log.txt existed until the next launch: now the file is re-created;
+//  - if it couldn't be opened, nothing was written and nothing said so: now it retries and reports to the system log;
+//  - when the size cap was reached, every later line (e.g. the stage that breaks) was silently dropped: now the log is
+//    trimmed back to its startup header instead;
+//  - it is fsync'ed when the app goes to the background, so it's complete when the user switches to the Files app.
 // ---------------------------------------------------------------------------------------------
-static int iosLogFD          = -1;
-static size_t iosLogBytes    = 0;
-#define IOS_LOG_MAX_BYTES (2 * 1024 * 1024)
+static int iosLogFD            = -1;
+static size_t iosLogBytes      = 0;
+static size_t iosLogHeaderSize = 0;
+static unsigned iosLogWrites   = 0;
+static int iosLogOpenFailures  = 0;
+#define IOS_LOG_MAX_BYTES (4 * 1024 * 1024)
+
+static void iOSLogPath(char *path, size_t size, const char *name) { snprintf(path, size, "%s/%s", getDocumentsPath(), name); }
+
+static bool iOSLogOpen(bool truncate)
+{
+    char path[0x400];
+    iOSLogPath(path, sizeof(path), "log.txt");
+    iosLogFD = open(path, O_WRONLY | O_CREAT | O_APPEND | (truncate ? O_TRUNC : 0), 0644);
+    if (iosLogFD < 0) {
+        if (iosLogOpenFailures++ < 3)
+            SDL_Log("RSDKv4+: could not open '%s' (errno %d)", path, errno);
+        return false;
+    }
+    struct stat st;
+    iosLogBytes = fstat(iosLogFD, &st) == 0 ? (size_t)st.st_size : 0;
+    return true;
+}
+
+static void iOSLogRaw(const char *text, size_t len)
+{
+    if (write(iosLogFD, text, len) > 0)
+        iosLogBytes += len;
+}
 
 void iOSLogWrite(const char *text)
 {
-    if (iosLogFD < 0 || !text)
+    if (!text)
         return;
-    size_t len = strlen(text);
-    if (iosLogBytes + len > IOS_LOG_MAX_BYTES)
-        return;
-    write(iosLogFD, text, len);
-    iosLogBytes += len;
-    if (!len || text[len - 1] != '\n') {
-        write(iosLogFD, "\n", 1);
-        iosLogBytes++;
+    ++iosLogWrites;
+    if (iosLogFD < 0) {
+        // couldn't open it before: try again now and then
+        if ((iosLogWrites & 63) != 1 || !iOSLogOpen(false))
+            return;
+        const char *note = "(log.txt could not be opened earlier; lines before this one are missing)\n";
+        iOSLogRaw(note, strlen(note));
+        iosLogHeaderSize = iosLogBytes; // the old header isn't in this file
     }
+    else {
+        // deleted/replaced behind our back? (st_nlink drops to 0 for an unlinked file)
+        struct stat st;
+        if (fstat(iosLogFD, &st) == 0 && st.st_nlink == 0) {
+            close(iosLogFD);
+            iosLogFD = -1;
+            if (!iOSLogOpen(false))
+                return;
+            const char *note = "(log.txt was deleted or replaced while the app was running; logging continues here)\n";
+            iOSLogRaw(note, strlen(note));
+            iosLogHeaderSize = iosLogBytes; // the old header isn't in this file
+        }
+    }
+
+    size_t len = strlen(text);
+    if (iosLogBytes + len + 1 > IOS_LOG_MAX_BYTES) {
+        // too big: keep the startup header (device, data pack, revision), drop the middle
+        if (iosLogHeaderSize && iosLogHeaderSize < IOS_LOG_MAX_BYTES / 2 && ftruncate(iosLogFD, iosLogHeaderSize) == 0) {
+            iosLogBytes      = iosLogHeaderSize;
+            const char *note = "\n(... log trimmed here: it reached its size limit, older lines after the header were removed ...)\n\n";
+            iOSLogRaw(note, strlen(note));
+        }
+        else {
+            return;
+        }
+    }
+    iOSLogRaw(text, len);
+    if (!len || text[len - 1] != '\n')
+        iOSLogRaw("\n", 1);
+}
+
+// Everything logged so far is the startup header that survives trimming.
+void iOSLogMarkHeader() { iosLogHeaderSize = iosLogBytes; }
+
+void iOSLogFlush()
+{
+    if (iosLogFD >= 0)
+        fsync(iosLogFD);
 }
 
 void iOSLog(const char *msg, ...)
@@ -155,9 +228,12 @@ static void iOSListDocuments()
 
 void iOSInitLog()
 {
-    char path[0x400];
-    snprintf(path, sizeof(path), "%s/log.txt", getDocumentsPath());
-    iosLogFD = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    // keep the previous run's log (e.g. the run where something went wrong, if the app was opened again before sending it)
+    char path[0x400], prevPath[0x400];
+    iOSLogPath(path, sizeof(path), "log.txt");
+    iOSLogPath(prevPath, sizeof(prevPath), "log-previous.txt");
+    rename(path, prevPath);
+    iOSLogOpen(true);
 
     time_t now = time(NULL);
     char timeBuf[0x40];
@@ -377,10 +453,13 @@ int main(int argc, char *argv[])
     Engine.Init();
 #if RETRO_PLATFORM == RETRO_iOS
     iOSLog("Init finished, running = %s", Engine.running ? "yes" : "no");
+    iOSLogMarkHeader();
+    iOSLogFlush();
 #endif
     Engine.Run();
 #if RETRO_PLATFORM == RETRO_iOS
     iOSLog("Engine stopped, app is exiting");
+    iOSLogFlush();
 #endif
 
 #if !RETRO_USE_ORIGINAL_CODE

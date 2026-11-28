@@ -376,6 +376,10 @@ const char *getDocumentsPath();
 // Documents/log.txt, always written on iOS
 void iOSLog(const char *msg, ...);
 void iOSLogWrite(const char *text);
+// fsync log.txt (app going to the background / exiting)
+void iOSLogFlush();
+// everything logged so far is kept when log.txt gets trimmed at its size limit
+void iOSLogMarkHeader();
 // popup message (UIAlert through SDL)
 void iOSShowMessage(const char *title, const char *message);
 // case-insensitive lookup of the data pack inside Documents; returns a path relative to Documents

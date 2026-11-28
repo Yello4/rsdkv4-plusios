@@ -166,6 +166,7 @@ bool ProcessEvents()
                 {
                     // iOS kills apps that draw with OpenGL while in the background, so stop here until we're back.
                     PrintLog("App going to the background, pausing");
+                    iOSLogFlush(); // the user is probably about to open log.txt in the Files app
                     bool soundWasPlaying = PauseSound();
                     SDL_Event bgEvent;
                     bool waiting = true;

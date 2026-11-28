@@ -35,7 +35,8 @@ void PrintLog(const char *msg, ...)
             sprintf(buffer, "%s", buffer);
         }
 
-        if (engineDebugMode) {
+        // (iOS already wrote the line to Documents/log.txt above; appending it again through a second handle interleaved badly)
+        if (engineDebugMode && RETRO_PLATFORM != RETRO_iOS) {
             char pathBuffer[0x100];
 #if RETRO_PLATFORM == RETRO_UWP
             if (!usingCWD)
@@ -60,6 +61,15 @@ void PrintLog(const char *msg, ...)
 
 void PrintLog(const ushort *msg)
 {
+#if RETRO_PLATFORM == RETRO_iOS
+    {
+        char iosBuffer[0x400];
+        int i = 0;
+        for (; msg[i] && i < (int)sizeof(iosBuffer) - 1; ++i) iosBuffer[i] = msg[i] < 0x80 ? (char)msg[i] : '?';
+        iosBuffer[i] = 0;
+        iOSLogWrite(iosBuffer);
+    }
+#endif
 #ifndef RETRO_DISABLE_LOG
     if (engineDebugMode || Engine.consoleEnabled) {
         int mPos = 0;
@@ -70,7 +80,7 @@ void PrintLog(const ushort *msg)
         if (endLine)
             printf("\n");
 
-        if (engineDebugMode) {
+        if (engineDebugMode && RETRO_PLATFORM != RETRO_iOS) {
             char pathBuffer[0x100];
 #if RETRO_PLATFORM == RETRO_UWP
             if (!usingCWD)
