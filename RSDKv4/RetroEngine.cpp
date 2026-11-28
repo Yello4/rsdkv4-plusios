@@ -503,16 +503,25 @@ void RetroEngine::Init()
 #if RETRO_PLATFORM == RETRO_iOS
     // "TxtScripts" (load .txt scripts instead of the compiled bytecode) needs a Scripts folder that the mobile
     // Data.rsdk doesn't have. With it on and no scripts, every object loads empty: black screen / nothing works.
+    // An active mod with "TxtScripts=true" in its mod.ini (Sonic Forever...) ships its own scripts in Mods/<mod>/Data/Scripts,
+    // so only the settings.ini option is checked against a Scripts folder; a mod's request is always kept.
     if (forceUseScripts) {
+        bool modWantsScripts = false;
+#if RETRO_USE_MOD_LOADER
+        for (int m = 0; m < (int)modList.size(); ++m) {
+            if (modList[m].active && modList[m].useScripts)
+                modWantsScripts = true;
+        }
+#endif
         bool haveScripts = iOSFolderExists("Scripts") || iOSFolderExists("Data/Scripts");
-        if (!haveScripts && Engine.usingBytecode) {
-            iOSLog("TxtScripts was on but there is no Scripts folder: using the bytecode in the data pack instead");
-            forceUseScripts        = false;
+        if (!haveScripts && Engine.usingBytecode && forceUseScripts_Config) {
+            iOSLog("TxtScripts was on in settings.ini but there is no Scripts folder: using the bytecode in the data pack instead");
             forceUseScripts_Config = false;
+            forceUseScripts        = modWantsScripts;
         }
-        else {
-            iOSLog("TxtScripts is on (Scripts folder found: %s)", haveScripts ? "yes" : "no");
-        }
+        if (forceUseScripts)
+            iOSLog("TxtScripts is on (Scripts folder found: %s, requested by an active mod: %s)", haveScripts ? "yes" : "no",
+                   modWantsScripts ? "yes" : "no");
     }
 
     if (!mainPackLoaded && !iOSFolderExists("Data/Game")) {

@@ -29,6 +29,9 @@ set(RETRO_USE_STEAM OFF)
 set(RETRO_USE_DISCORD OFF)
 set(RETRO_UPDATE_CHECKER OFF)
 set(RETRO_USE_CURL OFF)
+# Accept the older RSDKv4 decompilation script syntax (INK_ADD, eventObjectMain, inputDown...). Text-script mods made for
+# the original decompilation, like Sonic Forever, fail to parse without it ("OPERAND NOT FOUND INK_ADD").
+set(RETRO_ACCEPT_OLD_SYNTAX ON)
 
 if(NOT DEFINED RETRO_IOS_BUNDLE_ID)
     set(RETRO_IOS_BUNDLE_ID "com.rsdkv4plus.retroengine")
