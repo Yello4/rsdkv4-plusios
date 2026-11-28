@@ -132,6 +132,9 @@ Your `Data.rsdk` might come from a very early 2013 release. This app is built fo
 **`log.txt`: send this if it crashes or you need help**
 Each time the app starts, it writes **`log.txt`** in **Files > On My iPhone > RSDKv4+**. It lists the files the app found, whether `Data.rsdk` loaded, and any errors. Press and hold it, tap **Share**, and attach it when you ask for help (for example in a GitHub issue on this project).
 
+**`log.txt` has "Failed to load string..." lines**
+That's normal. The app checks for every menu text Sonic 1 *and* Sonic 2 can have (Sonic 1 has no `TwoPlayerVS` or `StageName9`-`16`), and it reads `SaveStageName1`, `2`, `3`... until one is missing, so the last one it tries is always "missing".
+
 **The RSDKv4+ folder isn't in the Files app**
 Open the app once first (step 5), then close and reopen the Files app.
 
