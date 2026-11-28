@@ -373,7 +373,7 @@ void ProcessInput(int deviceID)
     else if (inputType[deviceID] == 1)
         inputDevice[deviceID][INPUT_ANY].setReleased();
 
-    if (inputDevice[deviceID][INPUT_ANY].press || inputDevice[deviceID][INPUT_ANY].hold || touches > 1) {
+    if (inputDevice[deviceID][INPUT_ANY].press || inputDevice[deviceID][INPUT_ANY].hold || touches > 0) { // any finger on the screen counts as activity
         Engine.dimTimer = 0;
     }
     else if (Engine.dimTimer < Engine.dimLimit && !Engine.masterPaused) {

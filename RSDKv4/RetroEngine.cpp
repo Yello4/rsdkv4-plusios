@@ -224,6 +224,7 @@ bool ProcessEvents()
             case SDL_FINGERMOTION:
             case SDL_FINGERDOWN:
             case SDL_FINGERUP: {
+                Engine.dimTimer = 0; // touch-only play must not trigger the idle dim
                 int count = SDL_GetNumTouchFingers(Engine.sdlEvents.tfinger.touchId);
                 touches   = 0;
                 for (int i = 0; i < count; i++) {
