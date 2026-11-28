@@ -4588,8 +4588,10 @@ void ProcessScript(int scriptCodeStart, int jumpTableStart, byte scriptEvent)
                 }
 
 #if !RETRO_USE_ORIGINAL_CODE
-				// Default to 1 for mobile bytecode
-                int inputCheck = 1;
+				// Official mobile bytecode has a single keyDown/keyPress (no player index): use player 1's slot, the one
+				// ProcessObjectControl reads for controlMode 0. Slot 1 is player 2, so the touch D-pad and jump button the
+				// scripts write into keyDown were ignored and keyPress reads missed player 1's keyboard/controller.
+                int inputCheck = 0;
 				
 				if (forceUseScripts || Engine.usingOrigins) {
 					if (arrayVal < DEFAULT_INPUT_COUNT && arrayVal > 0)
@@ -9145,8 +9147,10 @@ void ProcessScript(int scriptCodeStart, int jumpTableStart, byte scriptEvent)
                 }
 
 #if !RETRO_USE_ORIGINAL_CODE
-				// Default to 1 for mobile bytecode
-                int inputCheck = 1;
+				// Official mobile bytecode has a single keyDown/keyPress (no player index): use player 1's slot, the one
+				// ProcessObjectControl reads for controlMode 0. Slot 1 is player 2, so the touch D-pad and jump button the
+				// scripts write into keyDown were ignored and keyPress reads missed player 1's keyboard/controller.
+                int inputCheck = 0;
 				
 				if (forceUseScripts || Engine.usingOrigins) {
 					if (arrayVal < DEFAULT_INPUT_COUNT && arrayVal > 0)
