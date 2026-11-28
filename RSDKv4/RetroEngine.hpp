@@ -82,7 +82,8 @@ bool getControllerButton(byte buttonID, int deviceID);
 #endif
 
 #elif defined __APPLE__
-#if __IPHONEOS__
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE || defined(__IPHONEOS__)
 #define RETRO_PLATFORM   (RETRO_iOS)
 #define RETRO_DEVICETYPE (RETRO_MOBILE)
 #else
@@ -119,7 +120,7 @@ bool getControllerButton(byte buttonID, int deviceID);
 #endif
 
 #if RETRO_PLATFORM == RETRO_WIN || RETRO_PLATFORM == RETRO_OSX || RETRO_PLATFORM == RETRO_LINUX || RETRO_PLATFORM == RETRO_UWP                       \
-    || RETRO_PLATFORM == RETRO_ANDROID || RETRO_PLATFORM == RETRO_SWITCH
+    || RETRO_PLATFORM == RETRO_ANDROID || RETRO_PLATFORM == RETRO_SWITCH || RETRO_PLATFORM == RETRO_iOS
 #ifdef RETRO_USE_SDL2
 #define RETRO_USING_SDL1 (0)
 #define RETRO_USING_SDL2 (1)
@@ -206,6 +207,30 @@ bool getControllerButton(byte buttonID, int deviceID);
 #define GL_FRAMEBUFFER         GL_FRAMEBUFFER_EXT
 #define GL_COLOR_ATTACHMENT0   GL_COLOR_ATTACHMENT0_EXT
 #define GL_FRAMEBUFFER_BINDING GL_FRAMEBUFFER_BINDING_EXT
+#elif RETRO_PLATFORM == RETRO_iOS
+// OpenGL ES 1.1 (deprecated by Apple but still supported), same fixed-function path the Android port uses
+#define GLES_SILENCE_DEPRECATION
+
+#include <OpenGLES/ES1/gl.h>
+#include <OpenGLES/ES1/glext.h>
+
+#undef glGenFramebuffers
+#undef glBindFramebuffer
+#undef glFramebufferTexture2D
+#undef glDeleteFramebuffers
+
+#undef GL_FRAMEBUFFER
+#undef GL_COLOR_ATTACHMENT0
+#undef GL_FRAMEBUFFER_BINDING
+
+#define glGenFramebuffers      glGenFramebuffersOES
+#define glBindFramebuffer      glBindFramebufferOES
+#define glFramebufferTexture2D glFramebufferTexture2DOES
+#define glDeleteFramebuffers   glDeleteFramebuffersOES
+
+#define GL_FRAMEBUFFER         GL_FRAMEBUFFER_OES
+#define GL_COLOR_ATTACHMENT0   GL_COLOR_ATTACHMENT0_OES
+#define GL_FRAMEBUFFER_BINDING GL_FRAMEBUFFER_BINDING_OES
 #elif RETRO_PLATFORM == RETRO_SWITCH
 #include <GLES/gl.h>
 #include <EGL/egl.h>
@@ -255,6 +280,12 @@ bool getControllerButton(byte buttonID, int deviceID);
 // Revision included as part of RSDKv5U (Sonic Origins)
 #define RETRO_REV03 (RSDK_REVISION >= 3)
 
+// Load official bytecode (2013 mobile REV00/REV01, Sega Forever REV02, Origins REV03) by remapping it to RSDKv4+'s
+// script tables when it loads. Also keeps the few REV00/REV01-only engine functions compiled so that bytecode can call them.
+#ifndef RETRO_BYTECODE_COMPAT
+#define RETRO_BYTECODE_COMPAT (!RETRO_USE_ORIGINAL_CODE)
+#endif
+
 enum RetroLanguages {
     RETRO_EN = 0,
     RETRO_FR = 1,
@@ -269,7 +300,7 @@ enum RetroLanguages {
     RETRO_ZS = 10,
 };
 
-#if RETRO_REV00
+#if RETRO_REV00 || RETRO_BYTECODE_COMPAT
 enum RetroEngineMessages {
     MESSAGE_NONE      = 0,
     MESSAGE_MESSAGE_1 = 1,
@@ -335,6 +366,27 @@ enum RetroGameType {
 #include <Vorbis/vorbisfile.h>
 
 #include "cocoaHelpers.hpp"
+
+#elif RETRO_PLATFORM == RETRO_iOS
+#include <SDL.h>
+#include <vorbis/vorbisfile.h>
+
+// The app's Documents folder (visible in the Files app). Data.rsdk, settings, saves & mods live here.
+const char *getDocumentsPath();
+// Documents/log.txt, always written on iOS
+void iOSLog(const char *msg, ...);
+void iOSLogWrite(const char *text);
+// fsync log.txt (app going to the background / exiting)
+void iOSLogFlush();
+// everything logged so far is kept when log.txt gets trimmed at its size limit
+void iOSLogMarkHeader();
+// popup message (UIAlert through SDL)
+void iOSShowMessage(const char *title, const char *message);
+// case-insensitive lookup of the data pack inside Documents; returns a path relative to Documents
+bool iOSFindDataPack(const char *wantedName, char *out, size_t outSize);
+// 0 = can't open, 1 = RSDKv4 pack, 2 = RSDKv5 pack (Origins/Mania), 3 = not a data pack
+int iOSCheckDataPack(const char *path);
+bool iOSFolderExists(const char *relPath);
 
 #elif RETRO_USING_SDL2
 #include <SDL2/SDL.h>
@@ -409,8 +461,8 @@ public:
 #endif
     bool usingDataFile = false;
     bool usingBytecode = false;
-#if RETRO_REV03 && !RETRO_USE_ORIGINAL_CODE
-    bool usingOrigins = false;
+#if !RETRO_USE_ORIGINAL_CODE
+    bool usingOrigins = false; // only ever set on REV03 builds
 #endif
 
     char dataFile[RETRO_PACKFILE_COUNT][0x80];
@@ -421,7 +473,7 @@ public:
 
     int gameMode = ENGINE_MAINGAME;
     int language = RETRO_EN;
-#if RETRO_REV00
+#if RETRO_REV00 || RETRO_BYTECODE_COMPAT
     int message = 0;
 #endif
     int gamePlatformID    = RETRO_WIN;

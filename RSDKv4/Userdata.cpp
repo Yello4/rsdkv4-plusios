@@ -335,7 +335,12 @@ void InitUserdata()
         ini.SetBool("Dev", "DevMenu", Engine.devMenu = false);
         ini.SetBool("Dev", "EngineDebugMode", engineDebugMode = false);
         ini.SetBool("Dev", "FrameProcessTime", Engine.frameProcessTime = false);
+#if RETRO_PLATFORM == RETRO_iOS
+        // iOS players use the mobile Data.rsdk, which ships compiled bytecode and no .txt scripts
+        ini.SetBool("Dev", "TxtScripts", forceUseScripts = false);
+#else
         ini.SetBool("Dev", "TxtScripts", forceUseScripts = true);
+#endif
         forceUseScripts_Config = forceUseScripts;
         ini.SetInteger("Dev", "StartingCategory", Engine.startList = 255);
         ini.SetInteger("Dev", "StartingScene", Engine.startStage = 255);
@@ -397,8 +402,12 @@ void InitUserdata()
         ini.SetInteger("Window", "RefreshRate", Engine.refreshRate = 60);
 	    if (Engine.refreshRate > 60)
 	        Engine.refreshRate = 60;
+#if RETRO_PLATFORM == RETRO_iOS
+        ini.SetInteger("Window", "DimLimit", Engine.dimLimit = -1); // iOS dims and auto-locks the screen itself
+#else
         ini.SetInteger("Window", "DimLimit", Engine.dimLimit = 300);
         Engine.dimLimit *= Engine.refreshRate;
+#endif
 
         ini.SetFloat("Audio", "BGMVolume", bgmVolume / (float)MAX_VOLUME);
         ini.SetFloat("Audio", "SFXVolume", sfxVolume / (float)MAX_VOLUME);
@@ -647,6 +656,9 @@ void InitUserdata()
             Engine.dimLimit = 300; // 5 mins
         if (Engine.dimLimit >= 0)
             Engine.dimLimit *= Engine.refreshRate;
+#if RETRO_PLATFORM == RETRO_iOS
+        Engine.dimLimit = -1; // iOS dims and auto-locks the screen itself; the engine's idle dim only got in the way
+#endif
 
         float bv = 0, sv = 0, vv = 0;
         if (!ini.GetFloat("Audio", "BGMVolume", &bv))

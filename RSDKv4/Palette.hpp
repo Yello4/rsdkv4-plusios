@@ -144,9 +144,10 @@ inline void SetFade(byte mode, byte R, byte G, byte B, int A)
 		fadeX = A;
 }
 
-#if RETRO_REV00
+#if RETRO_REV00 || RETRO_BYTECODE_COMPAT
 void SetLimitedFade(byte paletteID, byte R, byte G, byte B, ushort blendAmount, int startIndex, int endIndex);
-#else
+#endif
+#if !RETRO_REV00
 void SetPaletteFade(byte destPaletteID, byte srcPaletteA, byte srcPaletteB, ushort blendAmount, int startIndex, int endIndex);
 #endif
 

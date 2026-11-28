@@ -451,3 +451,12 @@ RSDKv4/Icons/Switch/SCDI.jpg
 AppImage/AppDir/cdi.png
 AppImage/AppDir/s1f.png
 AppImage/AppDir/s2a.png
+
+## Game data and test files (never commit copyrighted data)
+Data.rsdk
+*.rsdk
+*.rsdk.xmf
+*.xmf
+*.apk
+Mods/
+testdata/

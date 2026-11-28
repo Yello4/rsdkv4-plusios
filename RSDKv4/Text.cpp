@@ -11,7 +11,7 @@ char playerListText[0x800][0x200];
 
 BitmapFont fontList[FONTLIST_COUNT];
 
-#if !RETRO_REV02
+#if !RETRO_REV02 || RETRO_BYTECODE_COMPAT
 FontCharacter fontCharacterList[FONTCHAR_COUNT];
 
 void LoadFontFile(const char *filePath)

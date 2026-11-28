@@ -547,8 +547,9 @@ void GetFileInfo(FileInfo *fileInfo)
     fileInfo->useEncryption     = useEncryption;
     fileInfo->packID            = packID;
     fileInfo->usingDataPack     = Engine.usingDataFile;
-    memcpy(encryptionStringA, fileInfo->encryptionStringA, 0x10 * sizeof(byte));
-    memcpy(encryptionStringB, fileInfo->encryptionStringB, 0x10 * sizeof(byte));
+    // (was copying the wrong way round, overwriting the current keys with whatever was in fileInfo)
+    memcpy(fileInfo->encryptionStringA, encryptionStringA, 0x10 * sizeof(byte));
+    memcpy(fileInfo->encryptionStringB, encryptionStringB, 0x10 * sizeof(byte));
 }
 
 void SetFileInfo(FileInfo *fileInfo)
