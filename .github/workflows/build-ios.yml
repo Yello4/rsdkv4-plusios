@@ -115,6 +115,9 @@ jobs:
           # never ship game data
           if find "$APP_PATH" -iname "*.rsdk" | grep -q .; then echo "::error::Game data found inside the app bundle"; exit 1; fi
           plutil -p "$APP_PATH/Info.plist"
+          # app icon compiled from Assets.xcassets
+          if [ -f "$APP_PATH/Assets.car" ]; then echo "Assets.car present"; else echo "::warning::No Assets.car in the app (icon missing)"; fi
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP_PATH/Info.plist" || echo "::warning::CFBundleIcons missing from Info.plist"
           /usr/libexec/PlistBuddy -c "Print :UIFileSharingEnabled" "$APP_PATH/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :LSSupportsOpeningDocumentsInPlace" "$APP_PATH/Info.plist"
           EXE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_PATH/Info.plist")
