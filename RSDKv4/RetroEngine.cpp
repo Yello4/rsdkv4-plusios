@@ -131,7 +131,7 @@ bool ProcessEvents()
                     case SDL_WINDOWEVENT_FOCUS_LOST:
                         if (Engine.gameMode == ENGINE_MAINGAME && !(disableFocusPause & 1))
                             Engine.gameMode = ENGINE_INITPAUSE;
-#if RETRO_REV00
+#if RETRO_REV00 || RETRO_BYTECODE_COMPAT
                         if (!(disableFocusPause & 1))
                             Engine.message = MESSAGE_LOSTFOCUS;
 #endif
@@ -157,7 +157,7 @@ bool ProcessEvents()
             case SDL_APP_WILLENTERBACKGROUND:
                 if (Engine.gameMode == ENGINE_MAINGAME && !(disableFocusPause & 1))
                     Engine.gameMode = ENGINE_INITPAUSE;
-#if RETRO_REV00
+#if RETRO_REV00 || RETRO_BYTECODE_COMPAT
                 if (!(disableFocusPause & 1))
                     Engine.message = MESSAGE_LOSTFOCUS;
 #endif
@@ -991,7 +991,7 @@ void RetroEngine::Run()
             } 
 #endif
 
-#if RETRO_REV00
+#if RETRO_REV00 || RETRO_BYTECODE_COMPAT
             Engine.message = MESSAGE_NONE;
 #endif
 

@@ -5811,7 +5811,7 @@ void DrawTexturedFaceBlended(void *v, byte sheetID)
 #endif
 }
 
-#if !RETRO_REV02
+#if !RETRO_REV02 || RETRO_BYTECODE_COMPAT
 void DrawBitmapText(void *menu, int XPos, int YPos, int scale, int spacing, int rowStart, int rowCount)
 {
     TextMenu *tMenu = (TextMenu *)menu;

@@ -1,4 +1,6 @@
 #include "RetroEngine.hpp"
+#include <vector>
+#include <algorithm>
 #include "Userdata.hpp"
 #include "Video.hpp"
 
@@ -825,6 +827,14 @@ const FunctionInfo functions[] = {
     FunctionInfo("CalculateToTimeValue", 3),        // Mins, Seconds, Milliseconds
     FunctionInfo("CalculateFromTimeValue", 4),      // Time value, stored minutes, stored seconds, stored milliseconds
     FunctionInfo("CalculatePercentage", 2),         // Progress value, total value
+
+#if RETRO_BYTECODE_COMPAT
+    // Only reachable from official bytecode of older revisions (see LoadBytecode)
+    FunctionInfo("__compat_SetLimitedFade", 7),
+    FunctionInfo("__compat_LoadFontFile", 1),
+    FunctionInfo("__compat_LoadTextFile3", 3),
+    FunctionInfo("__compat_DrawText", 7),
+#endif
 };
 
 #if RETRO_USE_COMPILER
@@ -1447,6 +1457,12 @@ enum ScrVar {
     VAR_MAX_CNT
 };
 
+#if RETRO_BYTECODE_COMPAT
+// Variables that only exist in official bytecode of older revisions; never in variableNames (see LoadBytecode)
+#define VAR_COMPAT_ENGINEMESSAGE (VAR_MAX_CNT + 1)
+#define VAR_COMPAT_UNKNOWN       (VAR_MAX_CNT + 2)
+#endif
+
 enum ScrFunc {
     FUNC_END,
     FUNC_EQUAL,
@@ -1707,6 +1723,14 @@ enum ScrFunc {
     FUNC_CALCULATETOTIMEVALUE,
     FUNC_CALCULATEFROMTIMEVALUE,
     FUNC_CALCULATEPERCENTAGE,
+
+#if RETRO_BYTECODE_COMPAT
+    // Only reachable from official bytecode of older revisions (see LoadBytecode)
+    FUNC_COMPAT_SETLIMITEDFADE,
+    FUNC_COMPAT_LOADFONTFILE,
+    FUNC_COMPAT_LOADTEXTFILE3,
+    FUNC_COMPAT_DRAWTEXT,
+#endif
 
     // The End
     FUNC_MAX_CNT
@@ -3964,6 +3988,259 @@ void ParseScriptFile(char *scriptName, int scriptID)
 }
 #endif
 
+#if RETRO_BYTECODE_COMPAT
+// ---------------------------------------------------------------------------------------------------------------------
+// Official bytecode compatibility.
+// RSDKv4+ adds variables in the middle of the script variable list (object.xscale, object.yscale, object.keyFlip...),
+// so the variable IDs inside official Bytecode/*.bin files (2013 mobile, Sega Forever, Origins) no longer line up and
+// every script reads/writes the wrong values (garbage on screen, freezes, crashes). Older official revisions also have
+// a different function list. When a bytecode file loads, work out which official revision it was compiled for (the
+// one whose tables walk the whole file cleanly) and rewrite its function and variable IDs to the RSDKv4+ ones, by name.
+// ---------------------------------------------------------------------------------------------------------------------
+struct CompatFunc {
+    const char *name;
+    int opcodeSize;
+};
+#include "BytecodeCompatTables.hpp"
+
+struct CompatRevision {
+    int rev;
+    const char *const *vars;
+    int varCount;
+    const CompatFunc *funcs;
+    int funcCount;
+};
+#define COMPAT_REV(r)                                                                                                                                \
+    { r, compatVarNames_Rev##r, (int)(sizeof(compatVarNames_Rev##r) / sizeof(compatVarNames_Rev##r[0])), compatFuncs_Rev##r,                         \
+      (int)(sizeof(compatFuncs_Rev##r) / sizeof(compatFuncs_Rev##r[0])) }
+static const CompatRevision compatRevisions[] = { COMPAT_REV(3), COMPAT_REV(2), COMPAT_REV(1), COMPAT_REV(0) };
+#define COMPAT_REV_COUNT (int)(sizeof(compatRevisions) / sizeof(compatRevisions[0]))
+
+int bytecodeRevision = -1; // official revision detected for the current data pack, -1 = not known yet
+
+static int CompatFindVar(const char *name)
+{
+    for (int v = 0; v < VAR_MAX_CNT; ++v) {
+        if (strcmp(variableNames[v], name) == 0)
+            return v;
+    }
+    if (strcmp(name, "engine.message") == 0)
+        return VAR_COMPAT_ENGINEMESSAGE;
+    return -1;
+}
+
+static int CompatFindFunc(const char *name, int opcodeSize)
+{
+    for (int f = 0; f < FUNC_MAX_CNT; ++f) {
+        if (strcmp(functions[f].name, name) == 0 && functions[f].opcodeSize == opcodeSize)
+            return f;
+    }
+    if (strcmp(name, "SetPaletteFade") == 0 && opcodeSize == 7)
+        return FUNC_COMPAT_SETLIMITEDFADE;
+    if (strcmp(name, "LoadFontFile") == 0 && opcodeSize == 1)
+        return FUNC_COMPAT_LOADFONTFILE;
+    if (strcmp(name, "LoadTextFile") == 0 && opcodeSize == 3)
+        return FUNC_COMPAT_LOADTEXTFILE3;
+    if (strcmp(name, "DrawText") == 0 && opcodeSize == 7)
+        return FUNC_COMPAT_DRAWTEXT;
+    return -1;
+}
+
+enum CompatFlow { COMPAT_FLOW_NONE, COMPAT_FLOW_OPEN, COMPAT_FLOW_CLOSE, COMPAT_FLOW_RETURN, COMPAT_FLOW_JUMP };
+static int CompatFlowType(const char *name)
+{
+    if (!strncmp(name, "If", 2))
+        return COMPAT_FLOW_JUMP; // opens a block and jumps through the jump table
+    if (name[0] == 'W' && name[1] >= 'A' && name[1] <= 'Z')
+        return COMPAT_FLOW_JUMP; // WEqual, WGreater...
+    if (!strcmp(name, "switch") || !strcmp(name, "ForEachActive") || !strcmp(name, "ForEachAll"))
+        return COMPAT_FLOW_OPEN;
+    if (!strcmp(name, "endif") || !strcmp(name, "loop") || !strcmp(name, "endswitch") || !strcmp(name, "next"))
+        return COMPAT_FLOW_CLOSE;
+    if (!strcmp(name, "return"))
+        return COMPAT_FLOW_RETURN;
+    return COMPAT_FLOW_NONE;
+}
+
+// Walks one sub/function starting at 'start' (absolute scriptCode position) to its end: the End opcode, or a 'return'
+// outside any if/while/switch block (functions end with return; an early return sits inside a block).
+// Returns false as soon as something doesn't fit the revision's tables, including if/while jump targets that don't land
+// on an instruction. With remap set, rewrites opcodes and variable IDs in place; 'done' marks instructions already
+// rewritten so shared code isn't rewritten twice.
+static bool CompatWalkSub(const CompatRevision *r, int *code, int count, int start, int jumpStart, bool remap, const int *funcMap,
+                          const int *varMap, int *funcsUsed, byte *done, std::vector<int> &starts, std::vector<int> &jumpChecks)
+{
+    int p     = start;
+    int depth = 0;
+    starts.clear();
+    jumpChecks.clear();
+    while (true) {
+        if (p < 0 || p >= count)
+            return false;
+        if (remap && done[p])
+            return true;
+        int op = code[p];
+        if (op < 0 || op >= r->funcCount)
+            return false;
+        if (funcsUsed)
+            funcsUsed[op] = 1;
+        if (remap) {
+            done[p] = 1;
+            code[p] = funcMap[op];
+        }
+        starts.push_back(p - start);
+        ++p;
+
+        int flow = CompatFlowType(r->funcs[op].name);
+        int size = r->funcs[op].opcodeSize;
+        for (int i = 0; i < size; ++i) {
+            if (p >= count)
+                return false;
+            int type = code[p++];
+            if (type == SCRIPTVAR_VAR) {
+                if (p >= count)
+                    return false;
+                int arr = code[p++];
+                if (arr < VARARR_NONE || arr > VARARR_ENTNOMINUS1)
+                    return false;
+                if (arr != VARARR_NONE) {
+                    if (p + 1 >= count)
+                        return false;
+                    int isArrayPos = code[p++];
+                    if (isArrayPos == 1 && (code[p] < 0 || code[p] >= 9))
+                        return false;
+                    ++p;
+                }
+                if (p >= count)
+                    return false;
+                int var = code[p];
+                if (var < 0 || var >= r->varCount)
+                    return false;
+                if (remap)
+                    code[p] = varMap[var];
+                ++p;
+            }
+            else if (type == SCRIPTVAR_INTCONST) {
+                if (i == 0 && flow == COMPAT_FLOW_JUMP && !remap)
+                    jumpChecks.push_back(code[p]);
+                ++p;
+            }
+            else if (type == SCRIPTVAR_STRCONST) {
+                if (p >= count)
+                    return false;
+                int len = code[p++];
+                if (len < 0 || len > 0x400)
+                    return false;
+                p += (len / 4) + 1;
+            }
+            else {
+                return false;
+            }
+        }
+
+        if (flow == COMPAT_FLOW_JUMP || flow == COMPAT_FLOW_OPEN)
+            ++depth;
+        else if (flow == COMPAT_FLOW_CLOSE)
+            --depth;
+        if (depth <= 0 && (op == 0 || flow == COMPAT_FLOW_RETURN))
+            break;
+    }
+
+    if (!remap && jumpStart >= 0) {
+        // every if/while jump target must be the start of an instruction in this sub (or just past its end)
+        starts.push_back(p - start);
+        for (size_t j = 0; j < jumpChecks.size(); ++j) {
+            for (int k = 0; k < 2; ++k) {
+                int idx = jumpStart + jumpChecks[j] + k;
+                if (idx < 0 || idx >= JUMPTABLE_COUNT)
+                    return false;
+                if (!std::binary_search(starts.begin(), starts.end(), jumpTable[idx]))
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Every function this file uses must exist in RSDKv4+ for the revision to be usable.
+static bool CompatBuildMaps(const CompatRevision *r, int *funcMap, int *varMap, const int *funcsUsed, bool log)
+{
+    bool ok = true;
+    for (int f = 0; f < r->funcCount; ++f) {
+        funcMap[f] = CompatFindFunc(r->funcs[f].name, r->funcs[f].opcodeSize);
+        if (funcMap[f] < 0) {
+            if (funcsUsed && funcsUsed[f]) {
+                if (log)
+                    PrintLog("Bytecode compat: function '%s' (%d args) of REV0%d is not supported", r->funcs[f].name, r->funcs[f].opcodeSize, r->rev);
+                ok = false;
+            }
+            funcMap[f] = FUNC_END;
+        }
+    }
+    for (int v = 0; v < r->varCount; ++v) {
+        varMap[v] = CompatFindVar(r->vars[v]);
+        if (varMap[v] < 0) {
+            if (log)
+                PrintLog("Bytecode compat: variable '%s' of REV0%d is not supported", r->vars[v], r->rev);
+            varMap[v] = VAR_COMPAT_UNKNOWN;
+        }
+    }
+    return ok;
+}
+
+void ResetBytecodeCompat() { bytecodeRevision = -1; }
+
+// Called at the end of LoadBytecode with the code range the file loaded into and its entry points (absolute positions).
+// The code also holds the scripts' tables, so only the subs and functions themselves are walked, from their entry points.
+static void CompatProcessLoadedCode(const char *path, int start, int end, const int *entries, const int *jumpEntries, int entryCount)
+{
+    int count = end - start;
+    if (count <= 0 || entryCount <= 0)
+        return;
+
+    int funcMap[0x100], varMap[0x200], funcsUsed[0x100];
+    std::vector<int> starts, jumpChecks;
+    int candidates[COMPAT_REV_COUNT];
+    int candidateCount = 0;
+    for (int c = 0; c < COMPAT_REV_COUNT; ++c) {
+        const CompatRevision *r = &compatRevisions[c];
+        memset(funcsUsed, 0, sizeof(funcsUsed));
+        bool ok = true;
+        for (int e = 0; e < entryCount && ok; ++e)
+            ok = CompatWalkSub(r, scriptCode, end, entries[e], jumpEntries[e], false, NULL, NULL, funcsUsed, NULL, starts, jumpChecks);
+        if (ok)
+            ok = CompatBuildMaps(r, funcMap, varMap, funcsUsed, false);
+        if (ok)
+            candidates[candidateCount++] = c;
+    }
+
+    if (!candidateCount) {
+        PrintLog("Bytecode compat: '%s' doesn't match any official revision, loading it unchanged", path);
+        return;
+    }
+
+    int chosen = candidates[0]; // highest revision that fits
+    for (int c = 0; c < candidateCount; ++c) {
+        if (compatRevisions[candidates[c]].rev == bytecodeRevision)
+            chosen = candidates[c];
+    }
+    const CompatRevision *r = &compatRevisions[chosen];
+    if (bytecodeRevision < 0 && candidateCount == 1) {
+        bytecodeRevision = r->rev;
+        PrintLog("Bytecode compat: the data pack's scripts are official REV0%d bytecode", r->rev);
+    }
+
+    static int loggedRev = -1;
+    CompatBuildMaps(r, funcMap, varMap, NULL, loggedRev != r->rev);
+    loggedRev = r->rev;
+
+    byte *done = (byte *)calloc(end, 1);
+    for (int e = 0; e < entryCount; ++e) CompatWalkSub(r, scriptCode, end, entries[e], -1, true, funcMap, varMap, NULL, done, starts, jumpChecks);
+    free(done);
+    PrintLog("Bytecode compat: remapped '%s' as REV0%d (%d subs)", path, r->rev, entryCount);
+}
+#endif
+
 void LoadBytecode(int stageListID, int scriptID)
 {
     char scriptPath[0x40];
@@ -3985,6 +4262,9 @@ void LoadBytecode(int stageListID, int scriptID)
         byte fileBuffer    = 0;
         int *scriptCodePtr = &scriptCode[scriptCodePos];
         int *jumpTablePtr  = &jumpTable[jumpTablePos];
+#if RETRO_BYTECODE_COMPAT
+        int *scriptCodePtrStart = scriptCodePtr;
+#endif
 
         FileRead(&fileBuffer, 1);
         int scriptCodeSize = fileBuffer;
@@ -4170,6 +4450,32 @@ void LoadBytecode(int stageListID, int scriptID)
         }
 
         CloseFile();
+
+#if RETRO_BYTECODE_COMPAT
+        if (Engine.usingBytecode || !forceUseScripts) {
+            int codeStart  = (int)(scriptCodePtrStart - scriptCode);
+            std::vector<int> entries, jumpEntries;
+            for (int s = 0; s < scriptCount; ++s) {
+                ObjectScript *script = &objectScriptList[scriptID + s];
+                ScriptPtr *ptrs[3]   = { &script->eventUpdate, &script->eventDraw, &script->eventStartup };
+                for (int e = 0; e < 3; ++e) {
+                    if (ptrs[e]->scriptCodePtr >= codeStart && ptrs[e]->scriptCodePtr < scriptCodePos) {
+                        entries.push_back(ptrs[e]->scriptCodePtr);
+                        jumpEntries.push_back(ptrs[e]->jumpTablePtr);
+                    }
+                }
+            }
+            for (int f = 0; f < functionCount; ++f) {
+                ScriptPtr *ptr = &scriptFunctionList[f].ptr;
+                if (ptr->scriptCodePtr >= codeStart && ptr->scriptCodePtr < scriptCodePos) {
+                    entries.push_back(ptr->scriptCodePtr);
+                    jumpEntries.push_back(ptr->jumpTablePtr);
+                }
+            }
+            if (!entries.empty())
+                CompatProcessLoadedCode(scriptPath, codeStart, scriptCodePos, &entries[0], &jumpEntries[0], (int)entries.size());
+        }
+#endif
     }
 }
 
@@ -4998,6 +5304,10 @@ void ProcessScript(int scriptCodeStart, int jumpTableStart, byte scriptEvent)
                     case VAR_ENGINESTATE: scriptEng.operands[i] = Engine.gameMode; break;
 #if RETRO_REV00
                     case VAR_ENGINEMESSAGE: scriptEng.operands[i] = Engine.message; break;
+#endif
+#if RETRO_BYTECODE_COMPAT
+                    case VAR_COMPAT_ENGINEMESSAGE: scriptEng.operands[i] = Engine.message; break;
+                    case VAR_COMPAT_UNKNOWN: scriptEng.operands[i] = 0; break;
 #endif
                     case VAR_ENGINELANGUAGE: scriptEng.operands[i] = Engine.language; break;
                     case VAR_ENGINEONLINEACTIVE: scriptEng.operands[i] = Engine.onlineActive; break;
@@ -8767,6 +9077,37 @@ void ProcessScript(int scriptCodeStart, int jumpTableStart, byte scriptEvent)
                 scriptEng.checkResult = currentValue;
                 break;
             }
+
+#if RETRO_BYTECODE_COMPAT
+            // Functions of older official bytecode revisions (REV00/REV01) whose argument lists differ in RSDKv4+
+            case FUNC_COMPAT_SETLIMITEDFADE:
+                opcodeSize = 0;
+                SetLimitedFade(scriptEng.operands[0], scriptEng.operands[1], scriptEng.operands[2], scriptEng.operands[3], scriptEng.operands[4],
+                               scriptEng.operands[5], scriptEng.operands[6]);
+                break;
+            case FUNC_COMPAT_LOADFONTFILE:
+                opcodeSize = 0;
+                LoadFontFile(scriptText);
+                break;
+            case FUNC_COMPAT_LOADTEXTFILE3: {
+                opcodeSize = 0;
+                if (scriptEng.operands[0] < 0 || scriptEng.operands[0] >= TEXTMENU_COUNT)
+                    break;
+                TextMenu *menu = &gameMenu[scriptEng.operands[0]];
+                LoadTextFile(menu, scriptText, scriptEng.operands[2] != 0);
+                break;
+            }
+            case FUNC_COMPAT_DRAWTEXT: {
+                opcodeSize = 0;
+                if (scriptEng.operands[0] < 0 || scriptEng.operands[0] >= TEXTMENU_COUNT)
+                    break;
+                textMenuSurfaceNo = scriptInfo->spriteSheetID;
+                TextMenu *menu    = &gameMenu[scriptEng.operands[0]];
+                DrawBitmapText(menu, scriptEng.operands[1], scriptEng.operands[2], scriptEng.operands[3], scriptEng.operands[4],
+                               scriptEng.operands[5], scriptEng.operands[6]);
+                break;
+            }
+#endif
         }
 
         // Set Values
@@ -9468,6 +9809,10 @@ void ProcessScript(int scriptCodeStart, int jumpTableStart, byte scriptEvent)
                     case VAR_ENGINESTATE: Engine.gameMode = scriptEng.operands[i]; break;
 #if RETRO_REV00
                     case VAR_ENGINEMESSAGE: break;
+#endif
+#if RETRO_BYTECODE_COMPAT
+                    case VAR_COMPAT_ENGINEMESSAGE: break;
+                    case VAR_COMPAT_UNKNOWN: break;
 #endif
                     case VAR_ENGINELANGUAGE: Engine.language = scriptEng.operands[i]; break;
                     case VAR_ENGINEONLINEACTIVE: Engine.onlineActive = scriptEng.operands[i]; break;

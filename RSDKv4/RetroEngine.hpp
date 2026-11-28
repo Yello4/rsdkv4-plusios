@@ -280,6 +280,12 @@ bool getControllerButton(byte buttonID, int deviceID);
 // Revision included as part of RSDKv5U (Sonic Origins)
 #define RETRO_REV03 (RSDK_REVISION >= 3)
 
+// Load official bytecode (2013 mobile REV00/REV01, Sega Forever REV02, Origins REV03) by remapping it to RSDKv4+'s
+// script tables when it loads. Also keeps the few REV00/REV01-only engine functions compiled so that bytecode can call them.
+#ifndef RETRO_BYTECODE_COMPAT
+#define RETRO_BYTECODE_COMPAT (!RETRO_USE_ORIGINAL_CODE)
+#endif
+
 enum RetroLanguages {
     RETRO_EN = 0,
     RETRO_FR = 1,
@@ -294,7 +300,7 @@ enum RetroLanguages {
     RETRO_ZS = 10,
 };
 
-#if RETRO_REV00
+#if RETRO_REV00 || RETRO_BYTECODE_COMPAT
 enum RetroEngineMessages {
     MESSAGE_NONE      = 0,
     MESSAGE_MESSAGE_1 = 1,
@@ -451,8 +457,8 @@ public:
 #endif
     bool usingDataFile = false;
     bool usingBytecode = false;
-#if RETRO_REV03 && !RETRO_USE_ORIGINAL_CODE
-    bool usingOrigins = false;
+#if !RETRO_USE_ORIGINAL_CODE
+    bool usingOrigins = false; // only ever set on REV03 builds
 #endif
 
     char dataFile[RETRO_PACKFILE_COUNT][0x80];
@@ -463,7 +469,7 @@ public:
 
     int gameMode = ENGINE_MAINGAME;
     int language = RETRO_EN;
-#if RETRO_REV00
+#if RETRO_REV00 || RETRO_BYTECODE_COMPAT
     int message = 0;
 #endif
     int gamePlatformID    = RETRO_WIN;

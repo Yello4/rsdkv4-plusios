@@ -94,6 +94,19 @@ Reinstalling with the same Apple ID normally keeps your files, but it's smart to
 
 ---
 
+## 9. Installing mods (optional, experimental)
+
+Mods made for RSDKv4 / RSDKv4+ (for example Sonic Forever) go in the same app folder as `Data.rsdk`.
+
+1. On a computer, unzip the mod. Inside you'll find a **`Mods`** folder with a **`modconfig.ini`** file and one folder per mod.
+2. You only need the `Mods` folder. Ignore Windows files like `.exe` and `.dll`; they don't run on iPhone.
+3. Copy the whole `Mods` folder into **Files > On My iPhone > RSDKv4+**, next to `Data.rsdk` (for example with iCloud Drive, a USB cable and Finder/iTunes file sharing, or AirDrop to Files).
+4. Close the app completely and open it again.
+
+Mods are experimental on iPhone. Some big mods may not start yet. If one doesn't work, delete or rename the `Mods` folder to play the normal game, and send `log.txt` (see below).
+
+---
+
 ## Troubleshooting
 
 **A message says "No game data found"**
@@ -116,7 +129,7 @@ Wait about 10 seconds, then close the app completely and open it again. If it st
 **The title screen shows, but the game acts weird or shows a script error**
 Your `Data.rsdk` might come from a very early 2013 release. This app is built for the newer mobile versions. Using the data from the newest version of the mobile game usually fixes this.
 
-**`log.txt`: send this if you need help**
+**`log.txt`: send this if it crashes or you need help**
 Each time the app starts, it writes **`log.txt`** in **Files > On My iPhone > RSDKv4+**. It lists the files the app found, whether `Data.rsdk` loaded, and any errors. Press and hold it, tap **Share**, and attach it when you ask for help (for example in a GitHub issue on this project).
 
 **The RSDKv4+ folder isn't in the Files app**

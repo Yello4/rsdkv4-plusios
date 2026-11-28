@@ -32,7 +32,7 @@ struct TextMenu {
     sbyte timer;
 };
 
-#if !RETRO_REV02
+#if !RETRO_REV02 || RETRO_BYTECODE_COMPAT
 #define FONTCHAR_COUNT (0x400)
 
 struct FontCharacter {
@@ -83,7 +83,7 @@ extern char playerListText[0x800][0x200];
 
 extern BitmapFont fontList[FONTLIST_COUNT];
 
-#if !RETRO_REV02
+#if !RETRO_REV02 || RETRO_BYTECODE_COMPAT
 extern FontCharacter fontCharacterList[FONTCHAR_COUNT];
 
 void LoadFontFile(const char *filePath);
