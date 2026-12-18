@@ -20,6 +20,9 @@
 
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
+#import <AVFoundation/AVFoundation.h>
+#import <AudioToolbox/AudioToolbox.h>
+#include <vorbis/vorbisfile.h>
 #include <string.h>
 
 // Engine-side helpers (RSDKv4/main.cpp). Declared here instead of including RetroEngine.hpp, which pulls in the whole
@@ -210,6 +213,31 @@ static NSArray<RLGame *> *RLScanLibrary(void)
                           "Icon, banner, logo and name can be changed in the app (long-press a game or tap its ... button).\n"
                           "To switch games, close the app from the app switcher and open it again.\n";
         [text writeToFile:readme atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+
+    [fm createDirectoryAtPath:[RLDocumentsPath() stringByAppendingPathComponent:@"Launcher"] withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *howTo = [RLDocumentsPath() stringByAppendingPathComponent:@"HOW TO USE.txt"];
+    if (![fm fileExistsAtPath:howTo]) {
+        NSString *text = @"RSDKv4+ - how to use\n"
+                          "=====================\n\n"
+                          "GAMES\n"
+                          "Make one folder per game in Games/, each with that game's own Data.rsdk (or Data folder):\n"
+                          "  Games/Sonic Forever/Data.rsdk\n"
+                          "  Games/Sonic Forever/mods/       that game's mods (+ modconfig.ini)\n"
+                          "  Games/Sonic 2 Absolute/Data.rsdk\n"
+                          "Each game keeps its own saves/ and settings.ini. A Data.rsdk right here (next to this file) also works.\n"
+                          "Use your own game files; none come with the app.\n\n"
+                          "LIBRARY\n"
+                          "Tap a game to play. Long-press it (or tap ...) to rename it, change its icon/banner/logo from Photos or\n"
+                          "Files, manage its mods (on/off, order) or import its Data.rsdk.\n"
+                          "To switch games, close the app from the app switcher and open it again.\n\n"
+                          "LAUNCHER MUSIC\n"
+                          "Put one audio file in the Launcher folder (music.ogg / music.mp3 / music.m4a, or any single\n"
+                          ".ogg/.mp3/.m4a/.wav such as \"Main Menu.ogg\") and it loops while the library is open.\n"
+                          "Or use Settings in the library: Choose Music, Music on/off, Volume, Remove Music.\n"
+                          "The music stops before a game starts. No music comes with the app.\n\n"
+                          "Problems? Send log.txt from this folder.\n";
+        [text writeToFile:howTo atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
 
     NSMutableArray<RLGame *> *games = [NSMutableArray array];
@@ -700,6 +728,420 @@ static NSString *RLIniValue(NSString *text, NSString *key)
 @end
 
 // ------------------------------------------------------------------------------------------------------------------
+// Launcher background music (user-supplied; nothing is bundled)
+//
+// Plays whatever audio file is in Documents/Launcher/: music.ogg / music.mp3 / music.m4a first, otherwise any
+// .ogg/.mp3/.m4a/.wav there (e.g. "Main Menu.ogg"). mp3/m4a/wav go through AVAudioPlayer. AVAudioPlayer can't read
+// Ogg Vorbis, so .ogg is streamed with the engine's libvorbis into an AudioQueue (a few small buffers, never the
+// whole file in memory) and loops by seeking back to sample 0, so the loop has no gap.
+// Everything is stopped and released before the engine boots.
+// ------------------------------------------------------------------------------------------------------------------
+
+static NSString *const RLMusicOnKey     = @"RLLauncherMusicOn";
+static NSString *const RLMusicVolumeKey = @"RLLauncherMusicVolume";
+
+static NSString *RLLauncherPath(void) { return [RLDocumentsPath() stringByAppendingPathComponent:@"Launcher"]; }
+
+static NSArray<NSString *> *RLMusicExtensions(void) { return @[ @"ogg", @"mp3", @"m4a", @"wav" ]; }
+
+static NSString *RLFindMusicFile(void)
+{
+    NSString *dir = RLLauncherPath();
+    for (NSString *name in @[ @"music.ogg", @"music.mp3", @"music.m4a" ]) {
+        NSString *found = RLFindChild(dir, name, NO);
+        if (found)
+            return found;
+    }
+    NSArray *children = [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil]
+        sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    for (NSString *child in children) {
+        if ([child hasPrefix:@"."])
+            continue;
+        if ([RLMusicExtensions() containsObject:[[child pathExtension] lowercaseString]])
+            return [dir stringByAppendingPathComponent:child];
+    }
+    return nil;
+}
+
+static BOOL RLMusicOn(void)
+{
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    return [d objectForKey:RLMusicOnKey] ? [d boolForKey:RLMusicOnKey] : YES;
+}
+
+static float RLMusicVolume(void)
+{
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    return [d objectForKey:RLMusicVolumeKey] ? [d floatForKey:RLMusicVolumeKey] : 0.6f;
+}
+
+#define RL_OGG_BUFFERS     3
+#define RL_OGG_BUFFER_SIZE (64 * 1024)
+
+@interface RLOggStreamer : NSObject {
+  @public
+    OggVorbis_File vf;
+    BOOL vfOpen;
+    AudioQueueRef queue;
+    AudioQueueBufferRef buffers[RL_OGG_BUFFERS];
+    volatile BOOL stopping;
+}
+- (instancetype)initWithPath:(NSString *)path;
+- (BOOL)play;
+- (void)setVolume:(float)volume;
+- (void)stop;
+@end
+
+static void RLOggFill(RLOggStreamer *s, AudioQueueRef q, AudioQueueBufferRef buf)
+{
+    if (s->stopping || !s->vfOpen)
+        return;
+    char *out       = (char *)buf->mAudioData;
+    UInt32 capacity = buf->mAudioDataBytesCapacity;
+    UInt32 filled   = 0;
+    int failures    = 0; // damaged pages in a row
+    int eofs        = 0; // ends of file in a row without any audio in between
+    while (filled < capacity) {
+        int section = 0;
+        long got    = ov_read(&s->vf, out + filled, (int)(capacity - filled), 0 /* little endian */, 2, 1, &section);
+        if (got > 0) {
+            filled += (UInt32)got;
+            failures = eofs = 0;
+        }
+        else if (got == 0) {
+            // end of the file: jump back to the first sample for a gapless loop
+            if (++eofs > 2 || ov_pcm_seek(&s->vf, 0) != 0)
+                break;
+        }
+        else if (++failures > 8) { // a damaged page (OV_HOLE etc.): skip a few, then give up on this buffer
+            break;
+        }
+    }
+    if (!filled)
+        return; // nothing decodable; let the queue run dry
+    buf->mAudioDataByteSize = filled;
+    AudioQueueEnqueueBuffer(q, buf, 0, NULL);
+}
+
+static void RLOggCallback(void *userData, AudioQueueRef q, AudioQueueBufferRef buf)
+{
+    RLOggFill((__bridge RLOggStreamer *)userData, q, buf);
+}
+
+@implementation RLOggStreamer
+
+- (instancetype)initWithPath:(NSString *)path
+{
+    if ((self = [super init])) {
+        if (ov_fopen(path.fileSystemRepresentation, &vf) != 0)
+            return nil;
+        vfOpen          = YES;
+        vorbis_info *vi = ov_info(&vf, -1);
+        if (!vi || vi->channels < 1) {
+            ov_clear(&vf);
+            vfOpen = NO;
+            return nil;
+        }
+        AudioStreamBasicDescription fmt = { 0 };
+        fmt.mSampleRate       = vi->rate;
+        fmt.mFormatID         = kAudioFormatLinearPCM;
+        fmt.mFormatFlags      = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
+        fmt.mChannelsPerFrame = (UInt32)vi->channels;
+        fmt.mBitsPerChannel   = 16;
+        fmt.mBytesPerFrame    = 2 * (UInt32)vi->channels;
+        fmt.mFramesPerPacket  = 1;
+        fmt.mBytesPerPacket   = fmt.mBytesPerFrame;
+        if (AudioQueueNewOutput(&fmt, RLOggCallback, (__bridge void *)self, NULL, NULL, 0, &queue) != noErr) {
+            queue = NULL;
+            ov_clear(&vf);
+            vfOpen = NO;
+            return nil;
+        }
+        for (int i = 0; i < RL_OGG_BUFFERS; ++i)
+            AudioQueueAllocateBuffer(queue, RL_OGG_BUFFER_SIZE, &buffers[i]);
+    }
+    return self;
+}
+
+- (BOOL)play
+{
+    if (!queue)
+        return NO;
+    for (int i = 0; i < RL_OGG_BUFFERS; ++i)
+        if (buffers[i])
+            RLOggFill(self, queue, buffers[i]);
+    return AudioQueueStart(queue, NULL) == noErr;
+}
+
+- (void)resume
+{
+    if (queue && !stopping)
+        AudioQueueStart(queue, NULL);
+}
+
+- (void)setVolume:(float)volume
+{
+    if (queue)
+        AudioQueueSetParameter(queue, kAudioQueueParam_Volume, volume);
+}
+
+- (void)stop
+{
+    stopping = YES;
+    if (queue) {
+        AudioQueueStop(queue, true); // synchronous: no callback runs after this
+        AudioQueueDispose(queue, true); // frees the buffers too
+        queue = NULL;
+    }
+    if (vfOpen) {
+        ov_clear(&vf);
+        vfOpen = NO;
+    }
+}
+
+- (void)dealloc { [self stop]; }
+
+@end
+
+@interface RLMusic : NSObject
++ (void)start;
++ (void)stopAndRelease;
++ (void)resume;
++ (void)applyVolume;
++ (NSString *)currentFile;
+@end
+
+static AVAudioPlayer *gRLPlayer   = nil;
+static RLOggStreamer *gRLOgg      = nil;
+static NSString *gRLPlayingPath   = nil;
+
+@implementation RLMusic
+
++ (NSString *)currentFile { return RLFindMusicFile(); }
+
++ (void)start
+{
+    [self stopAndRelease];
+    if (!RLMusicOn())
+        return;
+    NSString *path = RLFindMusicFile();
+    if (!path)
+        return;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryAmbient error:nil];
+    [session setActive:YES error:nil];
+
+    if ([[[path pathExtension] lowercaseString] isEqualToString:@"ogg"]) {
+        gRLOgg = [[RLOggStreamer alloc] initWithPath:path];
+        [gRLOgg setVolume:RLMusicVolume()];
+        if (!gRLOgg || ![gRLOgg play]) {
+            iOSLog("Launcher music: couldn't play '%s' (not Ogg Vorbis?)", path.fileSystemRepresentation);
+            [gRLOgg stop];
+            gRLOgg = nil;
+            return;
+        }
+    }
+    else {
+        NSError *error = nil;
+        gRLPlayer      = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path] error:&error];
+        if (!gRLPlayer) {
+            iOSLog("Launcher music: couldn't play '%s': %s", path.fileSystemRepresentation, error.localizedDescription.UTF8String ?: "?");
+            return;
+        }
+        gRLPlayer.numberOfLoops = -1;
+        gRLPlayer.volume        = RLMusicVolume();
+        [gRLPlayer prepareToPlay];
+        [gRLPlayer play];
+    }
+    gRLPlayingPath = path;
+    iOSLog("Launcher music: playing '%s'", path.lastPathComponent.UTF8String);
+}
+
++ (void)resume
+{
+    if (gRLPlayer && !gRLPlayer.playing)
+        [gRLPlayer play];
+    if (gRLOgg)
+        [gRLOgg resume];
+}
+
++ (void)applyVolume
+{
+    gRLPlayer.volume = RLMusicVolume();
+    [gRLOgg setVolume:RLMusicVolume()];
+}
+
++ (void)stopAndRelease
+{
+    BOOL hadMusic = gRLPlayer || gRLOgg;
+    [gRLPlayer stop];
+    gRLPlayer = nil;
+    [gRLOgg stop];
+    gRLOgg         = nil;
+    gRLPlayingPath = nil;
+    if (hadMusic)
+        [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+}
+
+@end
+
+// ------------------------------------------------------------------------------------------------------------------
+// Launcher settings (music)
+// ------------------------------------------------------------------------------------------------------------------
+
+@interface RLSettingsViewController : UITableViewController <UIDocumentPickerDelegate>
+@end
+
+@implementation RLSettingsViewController
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.title = @"Launcher Settings";
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(done)];
+}
+
+- (void)done { [self dismissViewControllerAnimated:YES completion:nil]; }
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 5; }
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @"Background music"; }
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
+{
+    return @"Plays in the library only and stops before a game starts. The file lives in Files > On My iPhone > RSDKv4+ > "
+           @"Launcher (ogg, mp3, m4a or wav). No music comes with the app.";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    UITableViewCell *cell     = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    NSString *file            = [RLMusic currentFile];
+    cell.selectionStyle       = UITableViewCellSelectionStyleDefault;
+    switch (indexPath.row) {
+        case 0:
+            cell.textLabel.text       = @"Current music";
+            cell.detailTextLabel.text = file ? file.lastPathComponent : @"None";
+            cell.selectionStyle       = UITableViewCellSelectionStyleNone;
+            break;
+        case 1:
+            cell.textLabel.text      = @"Choose Music…";
+            cell.textLabel.textColor = self.view.tintColor;
+            break;
+        case 2: {
+            cell.textLabel.text = @"Music";
+            UISwitch *sw        = [UISwitch new];
+            sw.on               = RLMusicOn();
+            [sw addTarget:self action:@selector(musicToggled:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView  = sw;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            break;
+        }
+        case 3: {
+            cell.textLabel.text = @"Volume";
+            UISlider *slider    = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 220, 30)];
+            slider.minimumValue = 0;
+            slider.maximumValue = 1;
+            slider.value        = RLMusicVolume();
+            [slider addTarget:self action:@selector(volumeChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView  = slider;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            break;
+        }
+        default:
+            cell.textLabel.text      = @"Remove Music";
+            cell.textLabel.textColor = file ? [UIColor systemRedColor] : [UIColor grayColor];
+            break;
+    }
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.row == 1) {
+        // public.item so .ogg files (which iOS doesn't always tag as audio) can be picked too
+        UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[ @"public.audio", @"public.item" ]
+                                                                                                    inMode:UIDocumentPickerModeImport];
+        p.delegate = self;
+        [self presentViewController:p animated:YES completion:nil];
+    }
+    else if (indexPath.row == 4 && [RLMusic currentFile]) {
+        [RLMusic stopAndRelease];
+        [self removeAllMusic];
+        [self.tableView reloadData];
+    }
+}
+
+- (void)removeAllMusic
+{
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir     = RLLauncherPath();
+    for (NSString *child in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+        if ([RLMusicExtensions() containsObject:[[child pathExtension] lowercaseString]])
+            [fm removeItemAtPath:[dir stringByAppendingPathComponent:child] error:nil];
+    }
+}
+
+- (void)musicToggled:(UISwitch *)sw
+{
+    [[NSUserDefaults standardUserDefaults] setBool:sw.on forKey:RLMusicOnKey];
+    if (sw.on)
+        [RLMusic start];
+    else
+        [RLMusic stopAndRelease];
+}
+
+- (void)volumeChanged:(UISlider *)slider
+{
+    [[NSUserDefaults standardUserDefaults] setFloat:slider.value forKey:RLMusicVolumeKey];
+    [RLMusic applyVolume];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
+{
+    NSURL *url = urls.firstObject;
+    if (!url)
+        return;
+    NSString *ext = [[url pathExtension] lowercaseString];
+    if (![RLMusicExtensions() containsObject:ext]) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Unsupported file"
+                                                                   message:@"Pick an .ogg, .mp3, .m4a or .wav file."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];
+        return;
+    }
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    [RLMusic stopAndRelease];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:RLLauncherPath() withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *tmp  = [RLLauncherPath() stringByAppendingPathComponent:@".incoming"];
+    [fm removeItemAtPath:tmp error:nil];
+    NSError *error = nil;
+    if ([fm copyItemAtURL:url toURL:[NSURL fileURLWithPath:tmp] error:&error]) {
+        [self removeAllMusic]; // only one track in the folder, so it is the one that plays
+        [fm moveItemAtPath:tmp toPath:[RLLauncherPath() stringByAppendingPathComponent:url.lastPathComponent] error:&error];
+    }
+    if (scoped)
+        [url stopAccessingSecurityScopedResource];
+    if (error) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Couldn't copy the music" message:error.localizedDescription
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];
+    }
+    if (!RLMusicOn())
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:RLMusicOnKey];
+    [RLMusic start];
+    [self.tableView reloadData];
+}
+
+@end
+
+// ------------------------------------------------------------------------------------------------------------------
 // Library screen
 // ------------------------------------------------------------------------------------------------------------------
 
@@ -768,6 +1210,10 @@ static NSString *gRLPickedName = nil;
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(reload)
                                                  name:UIApplicationWillEnterForegroundNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(appDidBecomeActive)
+                                                 name:UIApplicationDidBecomeActiveNotification
                                                object:nil];
     [self reload];
 }
@@ -859,6 +1305,14 @@ static NSString *gRLPickedName = nil;
         [help setTitle:@"Help" forState:UIControlStateNormal];
         help.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
         help.frame           = CGRectMake(b.size.width - 220, 26, 70, 36);
+
+        UIButton *settings = [UIButton buttonWithType:UIButtonTypeSystem];
+        [settings setTitle:@"Settings" forState:UIControlStateNormal];
+        settings.titleLabel.font  = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+        settings.frame            = CGRectMake(b.size.width - 310, 26, 90, 36);
+        settings.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+        [settings addTarget:self action:@selector(showSettings) forControlEvents:UIControlEventTouchUpInside];
+        [v addSubview:settings];
         help.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
         [help addTarget:self action:@selector(showHelp) forControlEvents:UIControlEventTouchUpInside];
         [v addSubview:help];
@@ -1184,6 +1638,16 @@ static NSString *gRLPickedName = nil;
     [self presentViewController:a animated:YES completion:nil];
 }
 
+- (void)showSettings
+{
+    RLSettingsViewController *settings = [[RLSettingsViewController alloc] initWithStyle:UITableViewStyleGrouped];
+    UINavigationController *nav        = [[UINavigationController alloc] initWithRootViewController:settings];
+    nav.modalPresentationStyle         = UIModalPresentationFormSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)appDidBecomeActive { [RLMusic resume]; }
+
 - (void)showHelp
 {
     [self alert:@"Game library"
@@ -1195,6 +1659,7 @@ static NSString *gRLPickedName = nil;
                 @"Games/<Name>/icon.png, banner.png, logo.png, game.json\n\n"
                 @"A Data.rsdk in the RSDKv4+ folder itself still works and shows as its own entry.\n\n"
                 @"Use your own game files; none come with the app.\n\n"
+                @"Launcher music: Settings > Choose Music, or put one .ogg/.mp3/.m4a/.wav in On My iPhone > RSDKv4+ > Launcher.\n\n"
                 @"The engine can only boot one game per launch: to switch, close RSDKv4+ from the app switcher and open it again.\n\n"
                 @"Problems? log.txt is in On My iPhone > RSDKv4+."];
 }
@@ -1219,6 +1684,7 @@ bool iOSRunGameLauncher(char *outFolder, size_t folderSize, char *outName, size_
         window.rootViewController = vc;
         [window makeKeyAndVisible];
         iOSLog("Game library shown");
+        [RLMusic start];
 
         // SDL calls main() from inside the app's run loop, so run it here until a game is picked.
         while (!gRLDone) {
@@ -1226,6 +1692,10 @@ bool iOSRunGameLauncher(char *outFolder, size_t folderSize, char *outName, size_
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
             }
         }
+
+        // the engine gets the audio hardware to itself
+        [RLMusic stopAndRelease];
+        [[NSNotificationCenter defaultCenter] removeObserver:vc];
 
         if (vc.presentedViewController)
             [vc dismissViewControllerAnimated:NO completion:nil];

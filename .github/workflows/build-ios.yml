@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-15-intel # arm64 macOS runners were not being acquired (capacity); the build cross-compiles for iOS arm64 either way
     timeout-minutes: 60
 
     steps:
@@ -153,6 +153,7 @@ jobs:
             1. Download RSDKv4.ipa and install it with Sideloadly, AltStore or SideStore.
             2. Open the app once (it tells you no data was found and closes), then in Files go to On My iPhone > RSDKv4+.
             3. Copy in your own Data.rsdk from the 2013 mobile Sonic 1 or Sonic 2 (no game data is included; Sonic Origins data won't work) and reopen the app.
+               Optional launcher music: put your own .ogg/.mp3/.m4a/.wav in On My iPhone > RSDKv4+ > Launcher (or Settings > Choose Music in the library). No music is bundled.
                For several games (e.g. Sonic Forever and Sonic 2 Absolute), give each its own folder: On My iPhone > RSDKv4+ > Games > <Game Name> > Data.rsdk, and pick it in the in-app Library.
             4. If something goes wrong, the app writes log.txt in that same folder.
 

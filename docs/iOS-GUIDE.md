@@ -120,6 +120,8 @@ Games/
 - **Mods:** **••• > Mods** lists the mods in that game's `mods` folder. Flip a switch to turn one on or off, tap **Reorder** to drag them (mods **higher** in the list win when two mods change the same file), or tap **+** to copy a mod folder (the one with `mod.ini` inside) in from Files. It's saved to `mods/modconfig.ini`, the same file the engine's own mod menu uses.
 - **Older setups keep working:** a `Data.rsdk` sitting right in the RSDKv4+ folder shows up in the library as its own game and keeps its saves, mods and settings where they were.
 - **Switching games:** the engine can only start one game per launch. To play a different game, close RSDKv4+ from the app switcher (swipe it away) and open it again; the library comes back.
+- **Launcher music (optional):** put one audio file in **On My iPhone > RSDKv4+ > Launcher** (`music.ogg`, `music.mp3` or `music.m4a`, or any single `.ogg`/`.mp3`/`.m4a`/`.wav`, like `Main Menu.ogg`) and it loops while the library is open. Or tap **Settings** in the library: **Choose Music** (copies a file from Files into the Launcher folder), **Music** on/off, **Volume**, **Remove Music**. Long tracks are fine: `.ogg` files are streamed, not loaded whole. The music stops before a game starts. No music comes with the app; use your own.
+- A **HOW TO USE.txt** in the RSDKv4+ folder sums all of this up.
 - `log.txt` stays in the main RSDKv4+ folder and says which game folder was used.
 
 ---

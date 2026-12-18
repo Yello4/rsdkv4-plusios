@@ -1,6 +1,8 @@
 ![](header.png?raw=true)
 
 > ### 📱 Want to play on iPhone or iPad? → [**Read the iOS guide**](docs/iOS-GUIDE.md)
+>
+> The iOS app opens to a **game library**: one folder per game in `Games/<Game Name>/` (its own `Data.rsdk`, mods, saves and settings), custom icon/banner/logo, a per-game mod manager, and optional **launcher music** you supply yourself (put one `.ogg`/`.mp3`/`.m4a`/`.wav` in the app's `Launcher` folder, or use **Settings > Choose Music**; volume, on/off and remove are in Settings too). No game files or music are included.
 > Download `RSDKv4.ipa` from the [Releases page](https://github.com/Yello4/rsdkv4-plusios/releases), install it with Sideloadly or AltStore (no Mac needed), then add your own Sonic 1 or Sonic 2 (2013 mobile) `Data.rsdk`. No game data is included, and Sonic Origins data won't work.
 
 
