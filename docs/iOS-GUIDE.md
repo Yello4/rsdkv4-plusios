@@ -94,9 +94,39 @@ Reinstalling with the same Apple ID normally keeps your files, but it's smart to
 
 ---
 
-## 9. Installing mods (optional, experimental)
+## 9. The game library (more than one game)
 
-Mods made for RSDKv4 / RSDKv4+ (for example Sonic Forever) go in the same app folder as `Data.rsdk`.
+When the app opens, it shows a **Library** before any game starts. Every game gets its own folder, so fan games like **Sonic Forever** and **Sonic 2 Absolute** can live side by side, each with its own data, mods and saves.
+
+**Folder layout** (in **Files > On My iPhone > RSDKv4+**):
+
+```
+Games/
+  Sonic Forever/
+    Data.rsdk          that game's own data pack (a loose Data/ folder works too)
+    mods/              that game's mods (+ modconfig.ini)
+    Scripts/           text scripts, if the game uses them
+    saves/             that game's saves (made automatically)
+    settings.ini       that game's settings (made automatically)
+    icon.png  banner.png  logo.png  game.json   library art + name (made by the app)
+  Sonic 2 Absolute/
+    Data.rsdk
+    mods/
+```
+
+- **Add a game:** tap **+ Add Game**, type a name, then pick its `Data.rsdk` in the file picker. Or make the folder yourself in the Files app and copy the files in; the app picks it up the next time the library shows.
+- **Play:** tap the game's card.
+- **Customize:** long-press a card (or tap **•••**) to **Rename** it or change its **Icon**, **Banner** or **Logo** from **Photos** or **Files**. Without custom pictures the app draws simple art from the game's name. Pictures are saved in the game's folder as `icon.png`, `banner.png` and `logo.png`, and the name in `game.json`.
+- **Mods:** **••• > Mods** lists the mods in that game's `mods` folder. Flip a switch to turn one on or off, tap **Reorder** to drag them (mods **higher** in the list win when two mods change the same file), or tap **+** to copy a mod folder (the one with `mod.ini` inside) in from Files. It's saved to `mods/modconfig.ini`, the same file the engine's own mod menu uses.
+- **Older setups keep working:** a `Data.rsdk` sitting right in the RSDKv4+ folder shows up in the library as its own game and keeps its saves, mods and settings where they were.
+- **Switching games:** the engine can only start one game per launch. To play a different game, close RSDKv4+ from the app switcher (swipe it away) and open it again; the library comes back.
+- `log.txt` stays in the main RSDKv4+ folder and says which game folder was used.
+
+---
+
+## 10. Installing mods (optional, experimental)
+
+Mods made for RSDKv4 / RSDKv4+ go in the same folder as the game's `Data.rsdk` (for a library game that's `Games/<Name>/`; see section 9).
 
 1. On a computer, unzip the mod. Inside you'll find a **`Mods`** folder with a **`modconfig.ini`** file and one folder per mod.
 2. You only need the `Mods` folder. Ignore Windows files like `.exe` and `.dll`; they don't run on iPhone.

@@ -9,8 +9,9 @@
 #   dependencies/ios/libtheora   libtheora source
 #   SDL2 built for iOS as a static library and installed somewhere SDL2_DIR points at
 #
-# No game data is bundled. The app reads Data.rsdk (and writes settings/saves/log.txt) from its
-# Documents folder, which is exposed in the Files app (UIFileSharingEnabled).
+# No game data is bundled. At launch a game library (RSDKv4/iOS/GameLauncher.mm) lists the games in
+# Documents/Games/<Game Name>/ (each with its own Data.rsdk, mods, saves and settings) plus a Data.rsdk at the root of
+# Documents (older installs). Documents is exposed in the Files app (UIFileSharingEnabled). log.txt stays at the root.
 
 set(DEP_PATH ios)
 
@@ -42,7 +43,12 @@ set(RETRO_IOS_RESOURCES
     ${CMAKE_SOURCE_DIR}/dependencies/ios/Assets.xcassets
 )
 
-add_executable(RetroEngine MACOSX_BUNDLE ${RETRO_FILES} ${RETRO_IOS_RESOURCES})
+# Game library shown before the engine boots (UIKit, Objective-C++ with ARC)
+enable_language(OBJC OBJCXX)
+set(RETRO_IOS_LAUNCHER ${CMAKE_SOURCE_DIR}/RSDKv4/iOS/GameLauncher.mm)
+set_source_files_properties(${RETRO_IOS_LAUNCHER} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+
+add_executable(RetroEngine MACOSX_BUNDLE ${RETRO_FILES} ${RETRO_IOS_LAUNCHER} ${RETRO_IOS_RESOURCES})
 
 # libogg needs a generated config_types.h
 set(RETRO_IOS_OGG_CONFIG ${CMAKE_SOURCE_DIR}/dependencies/ios/libogg/include/ogg/config_types.h)
@@ -86,6 +92,8 @@ target_link_libraries(RetroEngine
     "-framework CoreHaptics"
     "-framework CoreBluetooth"
     "-framework GameController"
+    "-framework Photos"
+    "-framework PhotosUI"
     iconv
 )
 

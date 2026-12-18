@@ -139,7 +139,7 @@ bool ReadSaveRAMData()
 #elif RETRO_PLATFORM == RETRO_OSX
     sprintf(buffer, "%s/%sSData.bin", redirectSave ? modsPath : gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-    sprintf(buffer, "%s/%sSData.bin", redirectSave ? modsPath : getDocumentsPath(), savePath);
+    sprintf(buffer, "%s/%sSData.bin", redirectSave ? iOSGamePath() : iOSSavesPath(), savePath);
 #else
     sprintf(buffer, "%s%sSData.bin", redirectSave ? modsPath : gamePath, savePath);
 #endif
@@ -152,7 +152,7 @@ bool ReadSaveRAMData()
 #elif RETRO_PLATFORM == RETRO_OSX
     sprintf(buffer, "%s/%sSData.bin", gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-    sprintf(buffer, "%s/%sSData.bin", getDocumentsPath(), savePath);
+    sprintf(buffer, "%s/%sSData.bin", iOSSavesPath(), savePath);
 #else
     sprintf(buffer, "%s%sSData.bin", gamePath, savePath);
 #endif
@@ -169,7 +169,7 @@ bool ReadSaveRAMData()
 #elif RETRO_PLATFORM == RETRO_OSX
         sprintf(buffer, "%s/%sSGame.bin", redirectSave ? modsPath : gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-        sprintf(buffer, "%s/%sSGame.bin", redirectSave ? modsPath : getDocumentsPath(), savePath);
+        sprintf(buffer, "%s/%sSGame.bin", redirectSave ? iOSGamePath() : iOSSavesPath(), savePath);
 #else
         sprintf(buffer, "%s%sSGame.bin", redirectSave ? modsPath : gamePath, savePath);
 #endif
@@ -182,7 +182,7 @@ bool ReadSaveRAMData()
 #elif RETRO_PLATFORM == RETRO_OSX
         sprintf(buffer, "%s/%sSGame.bin", gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-        sprintf(buffer, "%s/%sSGame.bin", getDocumentsPath(), savePath);
+        sprintf(buffer, "%s/%sSGame.bin", iOSSavesPath(), savePath);
 #else
         sprintf(buffer, "%s%sSGame.bin", gamePath, savePath);
 #endif
@@ -212,7 +212,7 @@ bool WriteSaveRAMData()
 #elif RETRO_PLATFORM == RETRO_OSX
         sprintf(buffer, "%s/%sSData.bin", redirectSave ? modsPath : gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-        sprintf(buffer, "%s/%sSData.bin", redirectSave ? modsPath : getDocumentsPath(), savePath);
+        sprintf(buffer, "%s/%sSData.bin", redirectSave ? iOSGamePath() : iOSSavesPath(), savePath);
 #else
         sprintf(buffer, "%s%sSData.bin", redirectSave ? modsPath : gamePath, savePath);
 #endif
@@ -225,7 +225,7 @@ bool WriteSaveRAMData()
 #elif RETRO_PLATFORM == RETRO_OSX
         sprintf(buffer, "%s/%sSData.bin", gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-        sprintf(buffer, "%s/%sSData.bin", getDocumentsPath(), savePath);
+        sprintf(buffer, "%s/%sSData.bin", iOSSavesPath(), savePath);
 #else
         sprintf(buffer, "%s%sSData.bin", gamePath, savePath);
 #endif
@@ -241,7 +241,7 @@ bool WriteSaveRAMData()
 #elif RETRO_PLATFORM == RETRO_OSX
         sprintf(buffer, "%s/%sSGame.bin", redirectSave ? modsPath : gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-        sprintf(buffer, "%s/%sSGame.bin", redirectSave ? modsPath : getDocumentsPath(), savePath);
+        sprintf(buffer, "%s/%sSGame.bin", redirectSave ? iOSGamePath() : iOSSavesPath(), savePath);
 #else
         sprintf(buffer, "%s%sSGame.bin", redirectSave ? modsPath : gamePath, savePath);
 #endif
@@ -254,7 +254,7 @@ bool WriteSaveRAMData()
 #elif RETRO_PLATFORM == RETRO_OSX
         sprintf(buffer, "%s/%sSGame.bin", gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-        sprintf(buffer, "%s/%sSGame.bin", getDocumentsPath(), savePath);
+        sprintf(buffer, "%s/%sSGame.bin", iOSSavesPath(), savePath);
 #else
         sprintf(buffer, "%s%sSGame.bin", gamePath, savePath);
 #endif
@@ -1165,7 +1165,7 @@ void ReadUserdata()
 #elif RETRO_PLATFORM == RETRO_OSX
     sprintf(buffer, "%s/%sUData.bin", redirectSave ? modsPath : gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-    sprintf(buffer, "%s/%sUData.bin", redirectSave ? modsPath : getDocumentsPath(), savePath);
+    sprintf(buffer, "%s/%sUData.bin", redirectSave ? iOSGamePath() : iOSSavesPath(), savePath);
 #else
     sprintf(buffer, "%s%sUData.bin", redirectSave ? modsPath : gamePath, savePath);
 #endif
@@ -1178,7 +1178,7 @@ void ReadUserdata()
 #elif RETRO_PLATFORM == RETRO_OSX
     sprintf(buffer, "%s/%sUData.bin", gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-    sprintf(buffer, "%s/%sUData.bin", getDocumentsPath(), savePath);
+    sprintf(buffer, "%s/%sUData.bin", iOSSavesPath(), savePath);
 #else
     sprintf(buffer, "%s%sUData.bin", gamePath, savePath);
 #endif
@@ -1223,7 +1223,7 @@ void WriteUserdata()
 #elif RETRO_PLATFORM == RETRO_OSX
     sprintf(buffer, "%s/%sUData.bin", redirectSave ? modsPath : gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-    sprintf(buffer, "%s/%sUData.bin", redirectSave ? modsPath : getDocumentsPath(), savePath);
+    sprintf(buffer, "%s/%sUData.bin", redirectSave ? iOSGamePath() : iOSSavesPath(), savePath);
 #else
     sprintf(buffer, "%s%sUData.bin", redirectSave ? modsPath : gamePath, savePath);
 #endif
@@ -1236,7 +1236,7 @@ void WriteUserdata()
 #elif RETRO_PLATFORM == RETRO_OSX
     sprintf(buffer, "%s/%sUData.bin", gamePath, savePath);
 #elif RETRO_PLATFORM == RETRO_iOS
-    sprintf(buffer, "%s/%sUData.bin", getDocumentsPath(), savePath);
+    sprintf(buffer, "%s/%sUData.bin", iOSSavesPath(), savePath);
 #else
     sprintf(buffer, "%s%sUData.bin", gamePath, savePath);
 #endif

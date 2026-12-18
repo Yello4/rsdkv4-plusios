@@ -74,6 +74,36 @@ const char *getDocumentsPath()
 }
 
 // ---------------------------------------------------------------------------------------------
+// Multi-game library: the launcher (iOS/GameLauncher.mm) picks a game folder before the engine starts.
+// Documents/Games/<Game Name>/ holds that game's Data.rsdk (or Data folder), mods, settings.ini and saves/.
+// A Data.rsdk at the root of Documents still works and keeps its saves/mods/settings at the root (older installs).
+// ---------------------------------------------------------------------------------------------
+static char iosGamePath[0x400]  = { 0 };
+static char iosSavesPath[0x400] = { 0 };
+static char iosGameName[0x100]  = { 0 };
+
+const char *iOSGamePath() { return iosGamePath[0] ? iosGamePath : getDocumentsPath(); }
+const char *iOSSavesPath() { return iosSavesPath[0] ? iosSavesPath : iOSGamePath(); }
+const char *iOSGameName() { return iosGameName[0] ? iosGameName : "RSDKv4+"; }
+
+void iOSSetGame(const char *folder, const char *name)
+{
+    if (!folder || !folder[0]) {
+        iosGamePath[0] = iosSavesPath[0] = 0;
+        return;
+    }
+    snprintf(iosGamePath, sizeof(iosGamePath), "%s", folder);
+    snprintf(iosGameName, sizeof(iosGameName), "%s", name && name[0] ? name : "Game");
+    if (strcmp(iosGamePath, getDocumentsPath()) == 0) {
+        iosSavesPath[0] = 0; // the root game keeps its saves where they always were
+    }
+    else {
+        snprintf(iosSavesPath, sizeof(iosSavesPath), "%s/saves", iosGamePath);
+        mkdir(iosSavesPath, 0755);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Documents/log.txt: always written on iOS (there is no console), so a user can send it in.
 // Kept open for the whole run (unbuffered write() calls, so every line is in the file as soon as it is logged and a
 // crash signal can still append a final line). The previous run's log is kept as log-previous.txt.
@@ -201,19 +231,19 @@ static void iOSCrashHandler(int sig)
 
 static void iOSListDocuments()
 {
-    DIR *d = opendir(getDocumentsPath());
+    DIR *d = opendir(iOSGamePath());
     if (!d) {
-        iOSLog("Could not open the Documents folder '%s'", getDocumentsPath());
+        iOSLog("Could not open the game folder '%s'", iOSGamePath());
         return;
     }
-    iOSLog("Files in the app folder (Files app > On My iPhone > RSDKv4+):");
+    iOSLog("Files in the game folder '%s':", iOSGamePath());
     struct dirent *e;
     int count = 0;
     while ((e = readdir(d))) {
         if (e->d_name[0] == '.')
             continue;
         char full[0x400];
-        snprintf(full, sizeof(full), "%s/%s", getDocumentsPath(), e->d_name);
+        snprintf(full, sizeof(full), "%s/%s", iOSGamePath(), e->d_name);
         struct stat st;
         if (stat(full, &st) == 0 && S_ISDIR(st.st_mode))
             iOSLog("  [folder] %s", e->d_name);
@@ -249,9 +279,9 @@ void iOSInitLog()
     signal(SIGABRT, iOSCrashHandler);
     signal(SIGILL, iOSCrashHandler);
     signal(SIGFPE, iOSCrashHandler);
-
-    iOSListDocuments();
 }
+
+void iOSLogGameFolder() { iOSListDocuments(); }
 
 // Shows a popup. SDL needs its video subsystem for this on iOS.
 void iOSShowMessage(const char *title, const char *message)
@@ -290,7 +320,7 @@ int iOSCheckDataPack(const char *path)
 // Writes a path relative to Documents into 'out'. Returns true if a file was found.
 bool iOSFindDataPack(const char *wantedName, char *out, size_t outSize)
 {
-    const char *docs = getDocumentsPath();
+    const char *docs = iOSGamePath();
     char foundAny[0x100] = { 0 };
     int rsdkCount        = 0;
 
@@ -343,7 +373,8 @@ bool iOSFindDataPack(const char *wantedName, char *out, size_t outSize)
     if (d) {
         struct dirent *e;
         while ((e = readdir(d))) {
-            if (e->d_name[0] == '.' || !strcasecmp(e->d_name, "mods") || !strcasecmp(e->d_name, "Data") || !strcasecmp(e->d_name, "Scripts"))
+            if (e->d_name[0] == '.' || !strcasecmp(e->d_name, "mods") || !strcasecmp(e->d_name, "Data") || !strcasecmp(e->d_name, "Scripts")
+                || !strcasecmp(e->d_name, "Games") || !strcasecmp(e->d_name, "saves"))
                 continue;
             char sub[0x400];
             snprintf(sub, sizeof(sub), "%s/%s", docs, e->d_name);
@@ -370,7 +401,7 @@ bool iOSFindDataPack(const char *wantedName, char *out, size_t outSize)
 bool iOSFolderExists(const char *relPath)
 {
     char resolved[0x400];
-    snprintf(resolved, sizeof(resolved), "%s", getDocumentsPath());
+    snprintf(resolved, sizeof(resolved), "%s", iOSGamePath());
     char tmp[0x200];
     snprintf(tmp, sizeof(tmp), "%s", relPath);
     char *save = NULL;
@@ -432,10 +463,23 @@ int main(int argc, char *argv[])
     // Work out of the app's Documents folder so relative paths (Data.rsdk, settings.ini, saves, mods) resolve there.
     // With UIFileSharingEnabled this folder shows up in the Files app under "On My iPhone".
     mkdir(getDocumentsPath(), 0755);
-    int chdirResult = chdir(getDocumentsPath());
+    chdir(getDocumentsPath());
     iOSInitLog();
-    if (chdirResult != 0)
-        iOSLog("WARNING: could not change into the app folder");
+
+    // Game library: pick which game to boot (UIKit, runs before the engine creates its window).
+    // The engine can't be torn down and booted again safely, so switching games means closing the app and reopening it.
+    {
+        char pickedFolder[0x400] = { 0 }, pickedName[0x100] = { 0 };
+        if (iOSRunGameLauncher(pickedFolder, sizeof(pickedFolder), pickedName, sizeof(pickedName)))
+            iOSSetGame(pickedFolder, pickedName);
+        iOSLog("Game: '%s'", iOSGameName());
+        iOSLog("Game folder: %s", iOSGamePath());
+        iOSLog("Saves folder: %s", iOSSavesPath());
+    }
+    // Work out of the game's folder so relative paths (Data.rsdk, Data/, settings.ini, mods, Scripts) resolve there.
+    if (chdir(iOSGamePath()) != 0)
+        iOSLog("WARNING: could not change into the game folder");
+    iOSLogGameFolder();
 
     // Landscape only, and don't turn the phone's motion sensor into a "controller" (that would hide the touch controls)
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");

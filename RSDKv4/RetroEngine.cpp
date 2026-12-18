@@ -541,9 +541,17 @@ void RetroEngine::Init()
                      dest);
         }
         else {
-            snprintf(msg, sizeof(msg),
-                     "No game data found.\n\nOpen the Files app, go to On My iPhone > RSDKv4+ and copy your own Data.rsdk there "
-                     "(exact name: Data.rsdk). Then close this app completely and open it again.\n\nA log.txt is saved in the same folder.");
+            if (strcmp(iOSGamePath(), getDocumentsPath()) != 0)
+                snprintf(msg, sizeof(msg),
+                         "No game data found for '%s'.\n\nOpen the Files app, go to On My iPhone > RSDKv4+ > Games > (this game's folder) "
+                         "and copy your own Data.rsdk (or Data folder) there. Then close this app completely and open it again.\n\n"
+                         "log.txt is saved in On My iPhone > RSDKv4+.",
+                         iOSGameName());
+            else
+                snprintf(msg, sizeof(msg),
+                         "No game data found.\n\nOpen the Files app, go to On My iPhone > RSDKv4+ and copy your own Data.rsdk there "
+                         "(exact name: Data.rsdk), or into Games/<Game Name>/ for the game library. Then close this app completely "
+                         "and open it again.\n\nA log.txt is saved in the same folder.");
         }
         iOSShowMessage("RSDKv4+: game data needed", msg);
     }

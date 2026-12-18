@@ -50,6 +50,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Pick a picture for a game's icon, banner or logo in the library.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Used for Sonic 2 2P VS mode over the local network.</string>
 </dict>

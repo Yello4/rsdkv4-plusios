@@ -387,6 +387,15 @@ bool iOSFindDataPack(const char *wantedName, char *out, size_t outSize);
 // 0 = can't open, 1 = RSDKv4 pack, 2 = RSDKv5 pack (Origins/Mania), 3 = not a data pack
 int iOSCheckDataPack(const char *path);
 bool iOSFolderExists(const char *relPath);
+// Multi-game library (see iOS/GameLauncher.mm). The game folder is Documents/Games/<name> (or Documents itself for a
+// Data.rsdk at the root); saves go to <game folder>/saves (the root game keeps them at the root).
+const char *iOSGamePath();
+const char *iOSSavesPath();
+const char *iOSGameName();
+void iOSSetGame(const char *folder, const char *name);
+void iOSLogGameFolder();
+// Shows the library and blocks until a game is picked. Returns false if nothing was picked (boot the root folder).
+bool iOSRunGameLauncher(char *outFolder, size_t folderSize, char *outName, size_t nameSize);
 
 #elif RETRO_USING_SDL2
 #include <SDL2/SDL.h>

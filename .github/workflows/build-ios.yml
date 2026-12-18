@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, fix-ios-ipa]
-    tags: ['ios-v*']
+    tags: ['ios-v*', 'ios-launcher-v*']
     paths:
       - RSDKv4/**
       - dependencies/ios/**
@@ -116,6 +116,8 @@ jobs:
           if find "$APP_PATH" -iname "*.rsdk" | grep -q .; then echo "::error::Game data found inside the app bundle"; exit 1; fi
           plutil -p "$APP_PATH/Info.plist"
           # app icon compiled from Assets.xcassets
+          # the game library (RSDKv4/iOS/GameLauncher.mm) must be linked in
+          if strings "$APP_PATH/$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_PATH/Info.plist")" | grep -q RLLibraryViewController; then echo "Game library linked"; else echo "::error::Game library code missing from the binary"; exit 1; fi
           if [ -f "$APP_PATH/Assets.car" ]; then echo "Assets.car present"; else echo "::warning::No Assets.car in the app (icon missing)"; fi
           /usr/libexec/PlistBuddy -c "Print :CFBundleIcons" "$APP_PATH/Info.plist" || echo "::warning::CFBundleIcons missing from Info.plist"
           /usr/libexec/PlistBuddy -c "Print :UIFileSharingEnabled" "$APP_PATH/Info.plist"
@@ -135,7 +137,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/ios-v')
+        if: startsWith(github.ref, 'refs/tags/ios-v') || startsWith(github.ref, 'refs/tags/ios-launcher-v')
         uses: softprops/action-gh-release@v2
         with:
           files: RSDKv4.ipa
@@ -149,6 +151,7 @@ jobs:
             1. Download RSDKv4.ipa and install it with Sideloadly, AltStore or SideStore.
             2. Open the app once (it tells you no data was found and closes), then in Files go to On My iPhone > RSDKv4+.
             3. Copy in your own Data.rsdk from the 2013 mobile Sonic 1 or Sonic 2 (no game data is included; Sonic Origins data won't work) and reopen the app.
+               For several games (e.g. Sonic Forever and Sonic 2 Absolute), give each its own folder: On My iPhone > RSDKv4+ > Games > <Game Name> > Data.rsdk, and pick it in the in-app Library.
             4. If something goes wrong, the app writes log.txt in that same folder.
 
       - name: Upload build log
